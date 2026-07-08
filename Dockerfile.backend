@@ -1,0 +1,45 @@
+# -- Stage 1: Build --
+# Use the official Go image to compile the backend binary.
+# Version must be >= the version declared in go.mod (currently go 1.25).
+FROM golang:1.25 AS builder
+
+WORKDIR /src
+
+# Copy go.mod, go.sum, and vendor directory first.
+# Docker caches this layer separately so dependency downloads are skipped
+# on rebuilds that only change source files.
+COPY go.mod go.sum ./
+COPY vendor/ vendor/
+
+# Copy the rest of the source code.
+COPY cmd/ cmd/
+COPY service/ service/
+
+# Build a fully static binary.
+# CGO_ENABLED=0 is required because we use modernc.org/sqlite (pure Go).
+# -trimpath removes local file paths from stack traces.
+# -ldflags "-w -s" strips debug symbols to reduce binary size.
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -mod=vendor \
+    -trimpath \
+    -ldflags="-w -s" \
+    -o /backend \
+    ./cmd/webapi
+
+# -- Stage 2: Runtime --
+# Use a minimal base image. scratch would be ideal but distroless gives us
+# /tmp and basic CA certificates if ever needed.
+FROM gcr.io/distroless/static-debian12
+
+# Copy only the compiled binary from the builder stage.
+COPY --from=builder /backend /backend
+
+# The database file is stored at /tmp/decaf.db by default (from load-configuration.go).
+# /tmp is writable in distroless. For persistence across restarts, mount a volume:
+#   docker run -v wasatext-data:/tmp ...
+VOLUME ["/tmp"]
+
+# Backend listens on port 3000 by default (WebAPIConfiguration.Web.APIHost = 0.0.0.0:3000).
+EXPOSE 3000
+
+ENTRYPOINT ["/backend"]

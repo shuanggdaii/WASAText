@@ -1,0 +1,52 @@
+# -- Stage 1: Build --
+# Use Node 20 to build the Vue app.
+FROM node:20 AS builder
+
+WORKDIR /src
+
+# Copy the entire webui directory (includes .yarnrc.yml, .yarn/, src/, etc.)
+# We copy it all at once because yarn 4 with PnP needs .yarnrc.yml and .yarn/
+# to be at the same level as package.json.
+COPY webui/ ./webui/
+
+WORKDIR /src/webui
+
+# Install dependencies.
+# NOTE: --immutable is intentionally NOT used here. It requires yarn.lock to be
+# perfectly in sync with package.json and the .yarn/cache contents at build time;
+# any local edit to package.json without re-running `yarn install` locally first
+# causes YN0028 ("lockfile would have been created, which is forbidden") and fails
+# the build. Without --immutable, yarn updates the lockfile as needed during the
+# Docker build itself, which is safe for a one-off production image build.
+RUN yarn install
+
+# Build for production.
+# __API_URL__ defaults to http://localhost:3000 (set in vite.config.js).
+RUN yarn run vite build --mode production
+
+# -- Stage 2: Runtime --
+# Serve the compiled static files with nginx (lightweight, ~25 MB image).
+FROM nginx:stable-alpine
+
+# Remove the default nginx welcome page.
+RUN rm -rf /usr/share/nginx/html/*
+
+# Copy the compiled Vue app from the builder stage.
+COPY --from=builder /src/webui/dist /usr/share/nginx/html
+
+# Configure nginx to support Vue Router's hash-history mode:
+# all paths fall back to index.html so the client-side router handles navigation.
+RUN printf 'server {\n\
+    listen 80;\n\
+    root /usr/share/nginx/html;\n\
+    index index.html;\n\
+    location / {\n\
+        try_files $uri $uri/ /index.html;\n\
+    }\n\
+}\n' > /etc/nginx/conf.d/default.conf
+
+# Frontend is served on port 80 inside the container.
+# Typical run command: docker run -p 4173:80 wasatext-frontend
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

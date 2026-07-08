@@ -1,0 +1,1019 @@
+openapi: 3.0.3
+servers:
+  - url: "http://localhost:3000"
+info:
+  title: WASAText
+  description: >
+    A web application for sending and receiving messages, whether one-on-one or in groups.
+    Users authenticate with a Bearer token (their user identifier) returned by POST /session.
+  version: "1.0.0"
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: login
+    description: Login operations
+  - name: users
+    description: User settings and profiles
+  - name: conversations
+    description: Private and group conversations
+  - name: messages
+    description: Message sending, forwarding, deletion
+  - name: reactions
+    description: Reactions to messages
+  - name: groups
+    description: Group-specific operations
+
+paths:
+
+  /session:
+    post:
+      tags: ["login"]
+      summary: Logs in the user
+      description: >
+        If the user does not exist, it will be created and an identifier is returned.
+        If the user exists, the user identifier is returned.
+      operationId: doLogin
+      security: []
+      requestBody:
+        description: User login credentials (username only)
+        required: true
+        content:
+          application/json:
+            schema:
+              description: Login request body containing the username
+              type: object
+              properties:
+                name:
+                  description: The username to log in or register with
+                  type: string
+                  minLength: 3
+                  maxLength: 25
+                  pattern: "^[A-Za-z0-9 ]{3,25}$"
+                  example: "Maria"
+              required: [name]
+      responses:
+        "201":
+          description: User log-in action successful
+          content:
+            application/json:
+              schema:
+                description: Response containing the user identifier to use as Bearer token
+                type: object
+                properties:
+                  identifier:
+                    description: Unique user identifier, used as Bearer token in subsequent requests
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+                    pattern: "^[A-Za-z0-9-]{1,200}$"
+                    example: "abcdef012345"
+                required: [identifier]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /users:
+    get:
+      tags: ["users"]
+      summary: Gets list of all users
+      description: Returns all existing WASAText users, sorted alphabetically by username.
+      operationId: getListUsers
+      responses:
+        "200":
+          description: Array of all registered users
+          content:
+            application/json:
+              schema:
+                description: List of all registered users
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+                minItems: 0
+                maxItems: 10000
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /users/{identifier}/username:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+    patch:
+      tags: ["users"]
+      summary: Updates the caller's username
+      description: >
+        Changes the user's display name. The new name must not already be in use
+        by another user. Only the authenticated user may change their own username.
+      operationId: setMyUserName
+      requestBody:
+        description: New username to assign
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameUpdate"
+      responses:
+        "204":
+          description: Username successfully updated
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The requested username is already taken by another user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /users/{identifier}/photo:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+    patch:
+      tags: ["users"]
+      summary: Updates the caller's profile photo
+      description: >
+        Sets or replaces the user's profile photo. Accepts a multipart/form-data
+        upload with field name "photo". The image is stored as a base64 data URL.
+        Only the authenticated user may update their own photo.
+      operationId: setMyPhoto
+      requestBody:
+        description: Profile photo file to upload
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              description: Multipart form containing the image file
+              type: object
+              properties:
+                image:
+                  description: Image file (JPEG, PNG, GIF, or WebP), maximum 5 MB
+                  type: string
+                  format: binary
+                  minLength: 1
+                  maxLength: 5242880
+              required: [image]
+      responses:
+        "204":
+          description: Photo successfully updated
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /users/{identifier}/conversations:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+    get:
+      tags: ["conversations"]
+      summary: Gets all conversations for the user
+      description: >
+        Returns all private and group conversations the user belongs to,
+        sorted by the most recent message timestamp (newest first).
+      operationId: getMyConversations
+      responses:
+        "200":
+          description: List of conversations with last-message previews
+          content:
+            application/json:
+              schema:
+                description: Array of conversation list items
+                type: array
+                items:
+                  $ref: "#/components/schemas/ConversationListItem"
+                minItems: 0
+                maxItems: 10000
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    post:
+      tags: ["conversations"]
+      summary: Creates a new conversation
+      description: >
+        Creates a direct conversation (exactly 2 members) or a group conversation
+        (3 or more members). For direct conversations the name is derived from the
+        other participant's username.
+      operationId: createConversation
+      requestBody:
+        description: Members and optional name for the new conversation
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConversationCreate"
+      responses:
+        "201":
+          description: Conversation created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+    get:
+      tags: ["conversations"]
+      summary: Opens a conversation and retrieves its messages
+      description: >
+        Returns the full conversation object including all messages in chronological
+        order. As a side effect, all received messages are marked as read, which
+        advances the sender's delivery status to double checkmark (read).
+      operationId: getConversation
+      responses:
+        "200":
+          description: Conversation with full message list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/messages:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+    post:
+      tags: ["messages"]
+      summary: Sends a message to a conversation
+      description: >
+        Sends a text or photo message. At least one of content (for text) or a
+        photo (encoded as base64 in content when type=photo) must be present.
+        Optionally replies to an existing message by specifying replyToId.
+      operationId: sendMessage
+      requestBody:
+        description: Message content and optional reply reference
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageCreate"
+      responses:
+        "201":
+          description: Message sent successfully, returns the created message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/messages/{messageId}:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+      - $ref: "#/components/parameters/MessageParam"
+    delete:
+      tags: ["messages"]
+      summary: Deletes a sent message
+      description: >
+        Soft-deletes a message. Only the original sender may delete their own messages.
+        The message row is preserved so that reply snippets can still show
+        a placeholder rather than breaking.
+      operationId: deleteMessage
+      responses:
+        "204":
+          description: Message deleted successfully
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/messages/{messageId}/reactions:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+      - $ref: "#/components/parameters/MessageParam"
+    post:
+      tags: ["reactions"]
+      summary: Adds or replaces an emoji reaction on a message
+      description: >
+        Adds the caller's emoji reaction to the specified message. Each user may
+        have at most one reaction per message; submitting again replaces the
+        previous emoji (upsert behaviour).
+      operationId: commentMessage
+      requestBody:
+        description: The emoji to react with
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReactionCreate"
+      responses:
+        "201":
+          description: Reaction added or replaced successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reaction"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    get:
+      tags: ["reactions"]
+      summary: Gets all reactions on a message
+      description: Returns the list of emoji reactions for the specified message.
+      operationId: getMessageComments
+      responses:
+        "200":
+          description: List of reactions on the message
+          content:
+            application/json:
+              schema:
+                description: Array of reactions on this message
+                type: array
+                items:
+                  $ref: "#/components/schemas/Reaction"
+                minItems: 0
+                maxItems: 500
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/messages/{messageId}/reactions/{reactionId}:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+      - $ref: "#/components/parameters/MessageParam"
+      - $ref: "#/components/parameters/ReactionParam"
+    delete:
+      tags: ["reactions"]
+      summary: Removes the caller's reaction from a message
+      description: Deletes the authenticated user's emoji reaction from the specified message.
+      operationId: uncommentMessage
+      responses:
+        "204":
+          description: Reaction removed successfully
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/messages/{messageId}/forward:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+      - $ref: "#/components/parameters/MessageParam"
+    post:
+      tags: ["messages"]
+      summary: Forwards a message to another conversation
+      description: >
+        Copies the content and photo of an existing message into a different
+        conversation. The forwarded message includes a forwardedFrom label
+        containing the original sender's username.
+      operationId: forwardMessage
+      requestBody:
+        description: Target conversation to forward the message to
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageForward"
+      responses:
+        "201":
+          description: Message forwarded successfully, returns the new message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/name:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+    patch:
+      tags: ["groups"]
+      summary: Sets or updates the group conversation name
+      description: >
+        Changes the display name of a group conversation. Any current member
+        may rename the group.
+      operationId: setGroupName
+      requestBody:
+        description: New name for the group
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameUpdate"
+      responses:
+        "204":
+          description: Group name successfully updated
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/photo:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+    patch:
+      tags: ["groups"]
+      summary: Sets or updates the group conversation photo
+      description: >
+        Uploads a new avatar for the group. Any current member may change the photo.
+        Accepts multipart/form-data with field name "photo".
+      operationId: setGroupPhoto
+      requestBody:
+        description: Group photo file to upload
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              description: Multipart form containing the group image file
+              type: object
+              properties:
+                image:
+                  description: Image file (JPEG, PNG, GIF, or WebP), maximum 5 MB
+                  type: string
+                  format: binary
+                  minLength: 1
+                  maxLength: 5242880
+              required: [image]
+      responses:
+        "204":
+          description: Group photo successfully updated
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/add:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+    post:
+      tags: ["groups"]
+      summary: Adds one or more members to a group conversation
+      description: >
+        Adds users to the group. Any existing member may add others; users cannot
+        join groups on their own. Adding an already-present user is a no-op.
+      operationId: addToGroup
+      requestBody:
+        description: Usernames of users to add to the group
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddMembers"
+      responses:
+        "201":
+          description: Members added successfully, returns the updated conversation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{identifier}/conversations/{conversationId}/leave:
+    parameters:
+      - $ref: "#/components/parameters/IdentifierParam"
+      - $ref: "#/components/parameters/ConversationParam"
+    post:
+      tags: ["groups"]
+      summary: Leaves a group conversation
+      description: >
+        Removes the caller from the group. After leaving, the user can no longer
+        read the group's messages or post new ones.
+      operationId: leaveGroup
+      responses:
+        "204":
+          description: Successfully left the group
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        The Bearer token is the user identifier (UUID) returned by POST /session.
+        Include it in every request as: Authorization: Bearer <identifier>
+
+  schemas:
+
+    User:
+      description: A registered WASAText user account
+      type: object
+      properties:
+        identifier:
+          description: Unique user identifier used as the Bearer token
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{1,200}$"
+          readOnly: true
+          example: "abcdef012345"
+        name:
+          description: The user's display name, unique across all users
+          type: string
+          minLength: 3
+          maxLength: 25
+          pattern: "^[A-Za-z0-9 ]{3,25}$"
+          example: "Maria"
+        photo:
+          description: Profile photo stored as a base64 data URL, or empty string if not set
+          type: string
+          minLength: 0
+          maxLength: 2097152
+          pattern: "^(|data:image\\/(jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+)$"
+      required: [name]
+
+    NameUpdate:
+      description: Request body for updating a user or group name
+      type: object
+      properties:
+        name:
+          description: The new name to assign (must be unique for usernames)
+          type: string
+          minLength: 3
+          maxLength: 25
+          pattern: "^[A-Za-z0-9 ]{3,25}$"
+          example: "NewMaria"
+      required: [name]
+
+    ConversationListItem:
+      description: A summary of a conversation shown in the conversation list
+      type: object
+      properties:
+        id:
+          description: Unique conversation identifier
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+          readOnly: true
+        name:
+          description: Display name of the conversation (other user's name or group name)
+          type: string
+          minLength: 3
+          maxLength: 25
+          pattern: "^[A-Za-z0-9 ]{3,25}$"
+        photo:
+          description: Avatar of the other user or group, as a base64 data URL or empty string
+          type: string
+          minLength: 0
+          maxLength: 2097152
+          pattern: "^(|data:image\\/(jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+)$"
+        lastMessage:
+          description: Preview of the most recent message in this conversation
+          type: object
+          properties:
+            timestamp:
+              description: When the last message was sent
+              type: string
+              format: date-time
+              minLength: 20
+              maxLength: 30
+              readOnly: true
+            type:
+              description: Whether the last message contained text or a photo
+              type: string
+              enum: [text, photo]
+              minLength: 4
+              maxLength: 5
+            contentPreview:
+              description: Truncated text preview of the last message (max 40 chars)
+              type: string
+              minLength: 0
+              maxLength: 40
+              pattern: "^.{0,40}$"
+      required: [id, name]
+
+    Conversation:
+      description: A full conversation object including members and message history
+      type: object
+      properties:
+        id:
+          description: Unique conversation identifier
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+          readOnly: true
+        name:
+          description: Display name of the conversation
+          type: string
+          minLength: 3
+          maxLength: 25
+          pattern: "^[A-Za-z0-9 ]{3,25}$"
+        isGroup:
+          description: True if this is a group conversation, false for direct (1-on-1) chats
+          type: boolean
+          readOnly: true
+        photo:
+          description: Conversation avatar as a base64 data URL, or empty string
+          type: string
+          minLength: 0
+          maxLength: 2097152
+          pattern: "^(|data:image\\/(jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+)$"
+        members:
+          description: All current members of this conversation
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+          minItems: 2
+          maxItems: 500
+        messages:
+          description: All messages in this conversation, in chronological order
+          type: array
+          items:
+            $ref: "#/components/schemas/Message"
+          minItems: 0
+          maxItems: 5000
+      required: [id, members]
+
+    ConversationCreate:
+      description: Request body for creating a new conversation
+      type: object
+      properties:
+        name:
+          description: Optional group name (only used when creating a group with 3+ members)
+          type: string
+          minLength: 3
+          maxLength: 25
+          pattern: "^[A-Za-z0-9 ]{3,25}$"
+        members:
+          description: >
+            Usernames of all participants. Exactly 2 creates a direct conversation;
+            3 or more creates a group conversation.
+          type: array
+          items:
+            description: Username of a participant to include
+            type: string
+            minLength: 3
+            maxLength: 16
+            pattern: "^[A-Za-z0-9 ]{3,16}$"
+          minItems: 2
+          maxItems: 500
+          example: ["Alice", "Bob"]
+      required: [members]
+
+    AddMembers:
+      description: Request body for adding members to an existing group conversation
+      type: object
+      properties:
+        members:
+          description: Usernames of users to add to the group
+          type: array
+          items:
+            description: Username of a user to add
+            type: string
+            minLength: 3
+            maxLength: 16
+            pattern: "^[A-Za-z0-9 ]{3,16}$"
+          minItems: 1
+          maxItems: 499
+          example: ["Charlie"]
+      required: [members]
+
+    Message:
+      description: A single chat message within a conversation
+      type: object
+      properties:
+        id:
+          description: Unique message identifier
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+          readOnly: true
+        timestamp:
+          description: When this message was sent (ISO 8601 date-time)
+          type: string
+          format: date-time
+          minLength: 20
+          maxLength: 30
+          readOnly: true
+        sender:
+          description: The user who sent this message
+          allOf:
+            - $ref: "#/components/schemas/User"
+        type:
+          description: Whether the message contains text or a photo
+          type: string
+          enum: [text, photo]
+          minLength: 4
+          maxLength: 5
+        content:
+          description: >
+            Text content for type=text, or a base64 data URL for type=photo.
+            Empty string if the message has been deleted.
+          type: string
+          minLength: 0
+          maxLength: 5000
+          pattern: "^[\\s\\S]{0,5000}$"
+        status:
+          description: >
+            Delivery status from the sender's perspective.
+            delivered = single checkmark (received by all).
+            read = double checkmark (opened by all recipients).
+          type: string
+          enum: [delivered, read]
+          minLength: 4
+          maxLength: 9
+          readOnly: true
+        forwardedFrom:
+          description: Username of the original sender when this is a forwarded message
+          type: string
+          minLength: 3
+          maxLength: 16
+          pattern: "^[A-Za-z0-9 ]{3,16}$"
+        replyToId:
+          description: Identifier of the message this is replying to, if any
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+        reactions:
+          description: Emoji reactions on this message from conversation members
+          type: array
+          items:
+            $ref: "#/components/schemas/Reaction"
+          minItems: 0
+          maxItems: 500
+        deleted:
+          description: True when the sender has soft-deleted this message
+          type: boolean
+
+    MessageCreate:
+      description: Request body for sending a new message
+      type: object
+      properties:
+        type:
+          description: Message type — text for plain text, photo for an image
+          type: string
+          enum: [text, photo]
+          minLength: 4
+          maxLength: 5
+          example: "text"
+        content:
+          description: >
+            For type=text: the message text.
+            For type=photo: a base64 data URL of the image.
+          type: string
+          minLength: 0
+          maxLength: 5000
+          pattern: "^[\\s\\S]{0,5000}$"
+          example: "Hello!"
+        replyToId:
+          description: Optional identifier of the message being replied to
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+      required: [type, content]
+
+    MessageForward:
+      description: Request body for forwarding a message to another conversation
+      type: object
+      properties:
+        destConversationId:
+          description: Identifier of the destination conversation
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+          example: "conv-abc-123"
+      required: [destConversationId]
+
+    Reaction:
+      description: An emoji reaction left by a user on a message
+      type: object
+      properties:
+        id:
+          description: Unique reaction identifier
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+          readOnly: true
+        messageId:
+          description: Identifier of the message this reaction belongs to
+          type: string
+          minLength: 2
+          maxLength: 200
+          pattern: "^[A-Za-z0-9-]{2,200}$"
+        user:
+          description: The user who left this reaction
+          allOf:
+            - $ref: "#/components/schemas/User"
+        emoticon:
+          description: The emoji used as the reaction
+          type: string
+          minLength: 1
+          maxLength: 10
+          pattern: "^[\\s\\S]{1,10}$"
+          example: "👍"
+      required: [id, messageId, user, emoticon]
+
+    ReactionCreate:
+      description: Request body for adding or replacing a reaction on a message
+      type: object
+      properties:
+        emoticon:
+          description: The emoji to react with
+          type: string
+          minLength: 1
+          maxLength: 10
+          pattern: "^[\\s\\S]{1,10}$"
+          example: "😂"
+      required: [emoticon]
+
+    Error:
+      description: Standard error response body
+      type: object
+      properties:
+        code:
+          description: Machine-readable error code
+          type: string
+          minLength: 1
+          maxLength: 50
+          pattern: "^[A-Z_]{1,50}$"
+          example: "NOT_FOUND"
+        message:
+          description: Human-readable description of the error
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: "^[\\s\\S]{1,500}$"
+          example: "The requested resource was not found."
+      required: [code, message]
+
+  parameters:
+
+    IdentifierParam:
+      name: identifier
+      in: path
+      description: The unique identifier of the user performing the action
+      required: true
+      schema:
+        description: User identifier (UUID)
+        type: string
+        minLength: 2
+        maxLength: 200
+        pattern: "^[A-Za-z0-9-]{2,200}$"
+
+    ConversationParam:
+      name: conversationId
+      in: path
+      description: The unique identifier of the conversation
+      required: true
+      schema:
+        description: Conversation identifier (UUID)
+        type: string
+        minLength: 2
+        maxLength: 200
+        pattern: "^[A-Za-z0-9-]{2,200}$"
+        example: "conv-abc-123"
+
+    MessageParam:
+      name: messageId
+      in: path
+      description: The unique identifier of the message
+      required: true
+      schema:
+        description: Message identifier (UUID)
+        type: string
+        minLength: 2
+        maxLength: 200
+        pattern: "^[A-Za-z0-9-]{2,200}$"
+        example: "msg-abc-123"
+
+    ReactionParam:
+      name: reactionId
+      in: path
+      description: The unique identifier of the reaction to remove
+      required: true
+      schema:
+        description: Reaction identifier
+        type: string
+        minLength: 2
+        maxLength: 200
+        pattern: "^[A-Za-z0-9-]{2,200}$"
+        example: "react-abc-123"
+
+  responses:
+
+    BadRequest:
+      description: The request body or parameters are invalid
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            invalidInput:
+              value:
+                code: "VALIDATION_ERROR"
+                message: "The data provided is invalid."
+
+    Unauthorized:
+      description: Missing or invalid Bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            unauthorized:
+              value:
+                code: "UNAUTHORIZED"
+                message: "A valid Bearer token is required."
+
+    Forbidden:
+      description: The authenticated user is not permitted to perform this action
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            forbidden:
+              value:
+                code: "FORBIDDEN"
+                message: "You are not allowed to perform this action."
+
+    NotFound:
+      description: The requested resource does not exist
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            notFound:
+              value:
+                code: "NOT_FOUND"
+                message: "The requested resource was not found."
